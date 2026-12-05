@@ -5,6 +5,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
@@ -22,7 +23,7 @@ import {
   Plus, TrendingUp, TrendingDown, Wallet, PiggyBank, Coins, LineChart as LineIcon,
   ChevronDown, ChevronUp, BarChart3, Settings2, ArrowUpRight, ArrowDownRight,
   CheckCircle2, XCircle, MoreHorizontal, GripVertical, Landmark, Building2, Bitcoin,
-  Layers, ListOrdered, Trash2, Info, CircleAlert, SplitSquareHorizontal, Pencil,
+  Layers, ListOrdered, Trash2, Info, CircleAlert, SplitSquareHorizontal, Pencil, StickyNote,
 } from "lucide-react";
 import {
   ResponsiveContainer, BarChart, Bar, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid, ReferenceLine,
@@ -38,7 +39,7 @@ import { AssetLogo } from "@/components/AssetLogo";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { getPriceMovers, applyStockSplit } from "@/lib/portfolio.functions";
-import { getDashboard, getDividendSyncQueue, syncAssetDividends, removeAssetFromPortfolio, updateCryptoAveragePrice, type AssetClass, type AssetGroup, type GroupedAsset } from "@/lib/portfolio.functions";
+import { getDashboard, getDividendSyncQueue, syncAssetDividends, removeAssetFromPortfolio, updateCryptoAveragePrice, saveAssetNote, type AssetClass, type AssetGroup, type GroupedAsset } from "@/lib/portfolio.functions";
 import {
   AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle,
   AlertDialogDescription, AlertDialogFooter, AlertDialogCancel,
@@ -498,6 +499,7 @@ function Dashboard() {
   const [otherAllocationOpen, setOtherAllocationOpen] = useState(false);
   const [splitAsset, setSplitAsset] = useState<{ id: string; symbol: string } | null>(null);
   const [averagePriceAsset, setAveragePriceAsset] = useState<{ id: string; symbol: string; avgPrice: number; currency: string } | null>(null);
+  const [noteAsset, setNoteAsset] = useState<{ id: string; symbol: string; note: string } | null>(null);
   const { data } = useSuspenseQuery(dashboardQueryOptions);
   const qc = useQueryClient();
 
@@ -616,6 +618,7 @@ function Dashboard() {
         <PriceMoversDialog open={moversOpen} onOpenChange={setMoversOpen} />
         <StockSplitDialog asset={splitAsset} onClose={() => setSplitAsset(null)} />
         <CryptoAveragePriceDialog asset={averagePriceAsset} onClose={() => setAveragePriceAsset(null)} />
+        <AssetNoteDialog asset={noteAsset} onClose={() => setNoteAsset(null)} />
         <Dialog open={otherAllocationOpen} onOpenChange={setOtherAllocationOpen}>
           <DialogContent className="sm:max-w-md">
             <DialogHeader>
@@ -959,7 +962,8 @@ function Dashboard() {
             {data.groups.map((g) => (
               <AssetGroupCard key={g.assetClass} group={g} currency={currency}
                 onAdd={(p) => openNew(p)} onShowLots={openLots} onRemove={setRemoveAsset}
-                onSplit={setSplitAsset} onEditAveragePrice={setAveragePriceAsset} />
+                onSplit={setSplitAsset} onEditAveragePrice={setAveragePriceAsset}
+                onEditNote={(asset) => setNoteAsset(asset)} />
             ))}
           </div>
         )}
@@ -1208,7 +1212,7 @@ function RemoveAssetDialog({
 }
 
 function AssetGroupCard({
-  group, currency, onAdd, onShowLots, onRemove, onSplit, onEditAveragePrice,
+  group, currency, onAdd, onShowLots, onRemove, onSplit, onEditAveragePrice, onEditNote,
 }: {
   group: AssetGroup;
   currency: Currency;
@@ -1217,6 +1221,7 @@ function AssetGroupCard({
   onRemove: (a: { assetId: string; symbol: string; currentPrice: number; currency: string; qty: number }) => void;
   onSplit: (a: { id: string; symbol: string }) => void;
   onEditAveragePrice: (a: { id: string; symbol: string; avgPrice: number; currency: string }) => void;
+  onEditNote: (a: { id: string; symbol: string; note: string }) => void;
 }) {
   const [open, setOpen] = useState(true);
   const Icon = CLASS_ICONS[group.assetClass] ?? Layers;
@@ -1274,7 +1279,7 @@ function AssetGroupCard({
                     <AssetRow key={a.assetId} a={a} currency={currency}
                       groupValue={group.totalValueBRL} columns={columns}
                       onAdd={onAdd} onShowLots={onShowLots} onRemove={onRemove} onSplit={onSplit}
-                      onEditAveragePrice={onEditAveragePrice} />
+                      onEditAveragePrice={onEditAveragePrice} onEditNote={onEditNote} />
                   ))}
                 </TableBody>
               </Table>
@@ -1402,8 +1407,70 @@ function CryptoAveragePriceDialog({
   );
 }
 
+function AssetNoteDialog({
+  asset, onClose,
+}: {
+  asset: { id: string; symbol: string; note: string } | null;
+  onClose: () => void;
+}) {
+  const [note, setNote] = useState(asset?.note ?? "");
+  const qc = useQueryClient();
+  const saveFn = useServerFn(saveAssetNote);
+  const mutation = useMutation({
+    mutationFn: saveFn,
+    onSuccess: () => {
+      toast.success("Observações salvas");
+      qc.invalidateQueries({ queryKey: ["dashboard"] });
+      onClose();
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+
+  useEffect(() => {
+    setNote(asset?.note ?? "");
+  }, [asset?.id, asset?.note]);
+
+  return (
+    <Dialog open={!!asset} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Minhas observações — {asset?.symbol}</DialogTitle>
+          <DialogDescription>
+            Anotação privada da sua carteira. Ela fica separada dos lançamentos e do histórico do ativo.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-2 py-2">
+          <Label htmlFor="asset-observation">Observações</Label>
+          <Textarea
+            id="asset-observation"
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            placeholder="Escreva aqui uma nota sobre este ativo…"
+            maxLength={5000}
+            rows={7}
+            autoFocus
+          />
+          <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
+            <span>Deixe vazio para remover a observação existente.</span>
+            <span className="tabular-nums">{note.length}/5000</span>
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose} disabled={mutation.isPending}>Cancelar</Button>
+          <Button
+            onClick={() => asset && mutation.mutate({ data: { assetId: asset.id, note } })}
+            disabled={!asset || mutation.isPending}
+          >
+            {mutation.isPending ? "Salvando…" : "Salvar observações"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function AssetRow({
-  a, currency, groupValue, columns, onAdd, onShowLots, onRemove, onSplit, onEditAveragePrice,
+  a, currency, groupValue, columns, onAdd, onShowLots, onRemove, onSplit, onEditAveragePrice, onEditNote,
 }: {
   a: GroupedAsset; currency: Currency; groupValue: number;
   columns: Record<OptionalColumnKey, boolean>;
@@ -1412,6 +1479,7 @@ function AssetRow({
   onRemove: (a: { assetId: string; symbol: string; currentPrice: number; currency: string; qty: number }) => void;
   onSplit: (a: { id: string; symbol: string }) => void;
   onEditAveragePrice: (a: { id: string; symbol: string; avgPrice: number; currency: string }) => void;
+  onEditNote: (a: { id: string; symbol: string; note: string }) => void;
 }) {
   const pctInGroup = groupValue > 0 ? (a.balanceBRL / groupValue) * 100 : 0;
   return (
@@ -1420,13 +1488,16 @@ function AssetRow({
         <div className="flex items-center gap-2">
           <AssetLogo symbol={a.symbol} assetClass={a.assetClass} cmcId={a.cmcId} logoUrl={a.logoUrl} size={28} />
           <div className="flex flex-col leading-tight">
-            <button
-              type="button"
-              className="font-medium hover:underline text-left"
-              onClick={() => onShowLots({ id: a.assetId, symbol: a.symbol })}
-            >
-              {a.symbol}
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                className="font-medium hover:underline text-left"
+                onClick={() => onShowLots({ id: a.assetId, symbol: a.symbol })}
+              >
+                {a.symbol}
+              </button>
+              {a.note?.trim() && <StickyNote className="h-3 w-3 text-primary" aria-label="Este ativo tem observações" title="Este ativo tem observações" />}
+            </div>
             <span className="text-[11px] text-muted-foreground" title={a.country}>
               {countryFlag(a.country)}
             </span>
@@ -1521,6 +1592,10 @@ function AssetRow({
             })}>
               <Plus className="mr-2 h-4 w-4" />
               Adicionar lançamento de {a.symbol}
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => onEditNote({ id: a.assetId, symbol: a.symbol, note: a.note ?? "" })}>
+              <StickyNote className="mr-2 h-4 w-4" />
+              Minhas observações
             </DropdownMenuItem>
             {a.assetClass === "crypto" && (
               <DropdownMenuItem onClick={() => onEditAveragePrice({

@@ -67,6 +67,7 @@ export type GroupedAsset = {
   assetId: string;
   symbol: string;
   name: string | null;
+  note: string | null;
   assetClass: AssetClass;
   currency: CurrencyCode;
   country: string;
@@ -455,7 +456,7 @@ export const getDashboard = createServerFn({ method: "GET" })
     since12m.setMonth(since12m.getMonth() - 12);
     const since12mStr = since12m.toISOString().slice(0, 10);
 
-    const [txRes, assetsRes, pricesRes, fxRes, rolesRes, brokersRes, snapshotsRes, dividendsRes, adjustmentsRes] = await Promise.all([
+    const [txRes, assetsRes, pricesRes, fxRes, rolesRes, brokersRes, snapshotsRes, dividendsRes, adjustmentsRes, notesRes] = await Promise.all([
       supabase.from("transactions").select("*").eq("user_id", userId).order("occurred_at", { ascending: true }),
       supabase.from("assets").select("*"),
       supabase.from("asset_prices").select("asset_id, close_price, price_date, fetched_at").order("fetched_at", { ascending: false }),
@@ -467,14 +468,19 @@ export const getDashboard = createServerFn({ method: "GET" })
       (supabase as any).from("crypto_average_price_adjustments")
         .select("asset_id, average_price, currency, adjusted_at, created_at")
         .eq("user_id", userId).order("adjusted_at", { ascending: true }).order("created_at", { ascending: true }),
+      (supabase as any).from("user_asset_notes").select("asset_id, note").eq("user_id", userId),
     ]);
     if (txRes.error) throw new Error(txRes.error.message);
     if (adjustmentsRes.error && !["42P01", "PGRST205"].includes(adjustmentsRes.error.code ?? "")) {
       throw new Error(adjustmentsRes.error.message);
     }
+    if (notesRes.error) throw new Error(notesRes.error.message);
 
     const txs = txRes.data ?? [];
     const costBasisAdjustments = adjustmentsRes.error ? [] : adjustmentsRes.data ?? [];
+    const notesByAsset = new Map<string, string>(
+      ((notesRes.data ?? []) as Array<{ asset_id: string; note: string }>).map((row) => [row.asset_id, row.note]),
+    );
     const dividendRows = (dividendsRes.data ?? []) as Array<{ asset_id: string; amount: number; amount_per_share: number | null; quantity_held: number | null; currency: string; payment_date: string | null; ex_date: string }>;
 
     // Soma de proventos POR COTA/AÇÃO dos últimos 12 meses, por ativo.
@@ -698,6 +704,7 @@ export const getDashboard = createServerFn({ method: "GET" })
         assetId,
         symbol: asset.symbol,
         name: asset.name,
+        note: notesByAsset.get(assetId) ?? null,
         assetClass: klass,
         currency: cur,
         country: (asset as any).country ?? "US",
@@ -1084,6 +1091,56 @@ export const updateCryptoAveragePrice = createServerFn({ method: "POST" })
     });
     if (error) throw new Error(error.message);
     return { ok: true as const };
+  });
+
+const assetNoteSchema = z.object({
+  assetId: z.string().uuid(),
+  note: z.string().max(5000),
+});
+
+export const saveAssetNote = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => assetNoteSchema.parse(input))
+  .handler(async ({ data, context }) => {
+    const { supabase, userId } = context;
+    const [assetRes, txRes] = await Promise.all([
+      supabase.from("assets").select("id").eq("id", data.assetId).maybeSingle(),
+      supabase.from("transactions").select("tx_type, quantity, metadata")
+        .eq("user_id", userId).eq("asset_id", data.assetId),
+    ]);
+    if (assetRes.error) throw new Error(assetRes.error.message);
+    if (!assetRes.data) throw new Error("Ativo não encontrado.");
+    if (txRes.error) throw new Error(txRes.error.message);
+
+    let quantity = 0;
+    for (const tx of txRes.data ?? []) {
+      const txType = tx.tx_type as string;
+      if (txType === "buy") quantity += Number(tx.quantity);
+      else if (txType === "sell") quantity -= Number(tx.quantity);
+      else if (txType === "transfer") {
+        quantity -= Number((tx.metadata as any)?.fee_quantity ?? 0);
+      }
+    }
+    if (quantity <= 0.0000001) {
+      throw new Error("As observações estão disponíveis apenas para ativos que estão na carteira.");
+    }
+
+    const note = data.note.trim();
+    if (!note) {
+      const { error } = await (supabase as any).from("user_asset_notes")
+        .delete().eq("user_id", userId).eq("asset_id", data.assetId);
+      if (error) throw new Error(error.message);
+      return { ok: true as const, note: null };
+    }
+
+    const { error } = await (supabase as any).from("user_asset_notes").upsert({
+      user_id: userId,
+      asset_id: data.assetId,
+      note,
+      updated_at: new Date().toISOString(),
+    }, { onConflict: "user_id,asset_id" });
+    if (error) throw new Error(error.message);
+    return { ok: true as const, note };
   });
 
 const updateTxSchema = z.object({

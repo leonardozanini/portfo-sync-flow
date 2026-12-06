@@ -23,10 +23,10 @@ import {
   Plus, TrendingUp, TrendingDown, Wallet, PiggyBank, Coins, LineChart as LineIcon,
   ChevronDown, ChevronUp, BarChart3, Settings2, ArrowUpRight, ArrowDownRight,
   CheckCircle2, XCircle, MoreHorizontal, GripVertical, Landmark, Building2, Bitcoin,
-  Layers, ListOrdered, Trash2, Info, CircleAlert, SplitSquareHorizontal, Pencil, StickyNote,
+  Layers, ListOrdered, Trash2, Info, CircleAlert, SplitSquareHorizontal, Pencil, StickyNote, Loader2,
 } from "lucide-react";
 import {
-  ResponsiveContainer, BarChart, Bar, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid, ReferenceLine,
+  ResponsiveContainer, BarChart, Bar, Line, XAxis, YAxis, Tooltip, CartesianGrid,
   PieChart, Pie, Cell,
 } from "recharts";
 import { useDisplayCurrency } from "@/components/CurrencySwitcher";
@@ -294,6 +294,11 @@ const PIE_COLORS = [
   "#4F8EF7", "#7C5CFC", "#22C97A", "#C9A86A",
   "#38BDF8", "#F0465A", "#A78BFA", "#6B7A9A",
 ];
+const ASSET_CLASS_LABEL: Record<AssetClass, string> = {
+  stock: "Ações", reit: "FIIs", etf: "ETFs", stock_intl: "Stocks",
+  reit_intl: "REITs", etf_intl: "ETFs Internacionais", crypto: "Criptomoedas",
+  fixed_income: "Renda Fixa", fund: "Fundos", cash: "Caixa", other: "Outros",
+};
 
 // ── Onboarding Modal ──────────────────────────────────────────────────────────
 
@@ -505,6 +510,7 @@ function Dashboard() {
 
   const [removeAsset, setRemoveAsset] = useState<{ assetId: string; symbol: string; currentPrice: number; currency: string; qty: number } | null>(null);
   const [equityPeriod, setEquityPeriod] = useState<"6" | "12" | "24">("12");
+  const [equityAssetClass, setEquityAssetClass] = useState<AssetClass | "all">("all");
 
   // Onboarding: mostra só se carteira vazia e nunca viu antes
   const isEmptyPortfolio = data.groups.length === 0;
@@ -751,51 +757,53 @@ function Dashboard() {
       {/* Charts */}
       <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
         <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0">
+          <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between space-y-0">
             <CardTitle className="text-base">Evolução do Patrimônio</CardTitle>
-            <Select value={equityPeriod} onValueChange={(v) => setEquityPeriod(v as "6" | "12" | "24")}>
-              <SelectTrigger className="h-8 w-[120px] text-xs"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="6">6 Meses</SelectItem>
-                <SelectItem value="12">12 Meses</SelectItem>
-                <SelectItem value="24">24 Meses</SelectItem>
-              </SelectContent>
-            </Select>
+            <div className="flex gap-2">
+              <Select value={equityPeriod} onValueChange={(v) => setEquityPeriod(v as "6" | "12" | "24")}>
+                <SelectTrigger className="h-8 w-[120px] text-xs"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="6">6 Meses</SelectItem>
+                  <SelectItem value="12">12 Meses</SelectItem>
+                  <SelectItem value="24">24 Meses</SelectItem>
+                </SelectContent>
+              </Select>
+              <Select value={equityAssetClass} onValueChange={(v) => setEquityAssetClass(v as AssetClass | "all")}>
+                <SelectTrigger className="h-8 w-[170px] text-xs"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Todos os tipos</SelectItem>
+                  {[...new Set(data.equityByAssetClass.map((point) => point.assetClass).filter((value): value is AssetClass => value !== "all"))].map((assetClass) => (
+                    <SelectItem key={assetClass} value={assetClass}>{ASSET_CLASS_LABEL[assetClass]}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </CardHeader>
           <CardContent className="h-[320px]">
-            {data.equity.length === 0 || data.equity.every((e) => e.aplicado === 0) ? (
+            {data.equityByAssetClass.length === 0 ? (
               <EmptyChart label="Adicione lançamentos para ver a evolução." />
             ) : (() => {
               const monthsToShow = parseInt(equityPeriod);
-              const filteredEquity = data.equity.slice(-monthsToShow);
-              const equityData = filteredEquity.map(d => {
-                const aplicado = convert(d.aplicado, currency);
-                const ganho = convert(d.ganho, currency);
-                const patrimonio = aplicado + ganho;
-                return {
-                  date: d.date,
-                  aplicado,
-                  patrimonio,
-                  // "range area" entre aplicado e patrimônio: Recharts desenha entre [min,max] do array
-                  // Quando ganho >= 0: [aplicado, patrimonio] → pinta de verde (patrimônio acima)
-                  // Quando ganho < 0: [patrimonio, aplicado] → pinta de vermelho (patrimônio abaixo)
-                  rangePos: ganho >= 0 ? [aplicado, patrimonio] : [aplicado, aplicado],
-                  rangeNeg: ganho < 0 ? [patrimonio, aplicado] : [aplicado, aplicado],
-                  _ganho: ganho,
-                };
+              const selectedEquity = data.equityByAssetClass
+                .filter((point) => point.assetClass === equityAssetClass)
+                .slice(-monthsToShow);
+              const equityData = selectedEquity.map((point) => {
+                const aplicado = convert(point.aplicado, currency);
+                const patrimonio = point.patrimonio == null ? null : convert(point.patrimonio, currency);
+                return { date: point.date, aplicado, patrimonio, ganho: patrimonio == null ? null : patrimonio - aplicado, complete: point.complete };
               });
               const CustomTooltip = ({ active, payload, label }: any) => {
                 if (!active || !payload?.length) return null;
                 const row = equityData.find(d => d.date === label);
                 if (!row) return null;
-                const { aplicado, patrimonio, _ganho: ganho } = row;
+                const { aplicado, patrimonio, ganho } = row;
                 return (
                   <div style={{ background: "#fff", border: "1px solid #e5e7eb", borderRadius: 8, padding: "10px 14px", minWidth: 210, boxShadow: "0 4px 12px rgba(0,0,0,0.1)" }}>
                     <p style={{ color: "#374151", fontSize: 12, marginBottom: 8, fontWeight: 700 }}>{label}</p>
                     <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
-                      <span style={{ width: 10, height: 10, borderRadius: 2, background: "#4F8EF7", display: "inline-block", flexShrink: 0 }} />
+                      <span style={{ width: 10, height: 10, borderRadius: 2, background: ganho != null && ganho < 0 ? "#F0465A" : "#22B978", display: "inline-block", flexShrink: 0 }} />
                       <span style={{ color: "#6b7280", fontSize: 12 }}>Patrimônio</span>
-                      <span style={{ color: "#111827", fontSize: 12, fontWeight: 600, marginLeft: "auto" }}>{formatMoney(patrimonio, currency)}</span>
+                      <span style={{ color: "#111827", fontSize: 12, fontWeight: 600, marginLeft: "auto" }}>{patrimonio == null ? "Sem cotação histórica" : formatMoney(patrimonio, currency)}</span>
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
                       <span style={{ width: 10, height: 10, borderRadius: 2, background: "#C9A86A", display: "inline-block", flexShrink: 0 }} />
@@ -803,9 +811,9 @@ function Dashboard() {
                       <span style={{ color: "#111827", fontSize: 12, fontWeight: 600, marginLeft: "auto" }}>{formatMoney(aplicado, currency)}</span>
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                      <span style={{ width: 10, height: 10, borderRadius: 2, background: ganho >= 0 ? "#22C97A" : "#F0465A", display: "inline-block", flexShrink: 0 }} />
-                      <span style={{ color: "#6b7280", fontSize: 12 }}>Ganho de Capital</span>
-                      <span style={{ color: ganho >= 0 ? "#22C97A" : "#F0465A", fontSize: 12, fontWeight: 600, marginLeft: "auto" }}>{formatMoney(ganho, currency)}</span>
+                      <span style={{ width: 10, height: 10, borderRadius: 2, background: ganho != null && ganho >= 0 ? "#22C97A" : "#F0465A", display: "inline-block", flexShrink: 0 }} />
+                      <span style={{ color: "#6b7280", fontSize: 12 }}>Lucro/Prejuízo</span>
+                      <span style={{ color: ganho != null && ganho >= 0 ? "#22C97A" : "#F0465A", fontSize: 12, fontWeight: 600, marginLeft: "auto" }}>{ganho == null ? "—" : formatMoney(ganho, currency)}</span>
                     </div>
                   </div>
                 );
@@ -813,45 +821,22 @@ function Dashboard() {
               return (
                 <>
                   <div className="mb-2 flex items-center gap-4 text-xs">
+                    <LegendDot color="#22B978" label="Patrimônio investido" />
                     <LegendDot color="#C9A86A" label="Valor aplicado" />
-                    <LegendDot color="#22C97A" label="Patrimônio acima do aplicado (lucro)" />
-                    <LegendDot color="#F0465A" label="Patrimônio abaixo do aplicado (prejuízo)" />
                   </div>
                   <ResponsiveContainer width="100%" height="90%">
-                    <AreaChart data={equityData} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
-                      <defs>
-                        <linearGradient id="gGanhoPosFolio" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor="#22C97A" stopOpacity={0.35} />
-                          <stop offset="100%" stopColor="#22C97A" stopOpacity={0.04} />
-                        </linearGradient>
-                        <linearGradient id="gGanhoNegFolio" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor="#F0465A" stopOpacity={0.12} />
-                          <stop offset="100%" stopColor="#F0465A" stopOpacity={0.55} />
-                        </linearGradient>
-                      </defs>
+                    <BarChart data={equityData} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" vertical={false} />
                       <XAxis dataKey="date" fontSize={11} stroke="var(--color-muted-foreground)" axisLine={false} tickLine={false} />
                       <YAxis fontSize={11} stroke="var(--color-muted-foreground)" axisLine={false} tickLine={false}
                         domain={["auto", "auto"]}
                         tickFormatter={(v) => formatMoney(Number(v), currency).replace(/[,.]00$/, "")} />
                       <Tooltip content={<CustomTooltip />} cursor={{ stroke: "var(--color-border)", strokeWidth: 1 }} />
-
-                      {/* Range area verde: preenche entre aplicado e patrimônio quando patrimônio > aplicado (lucro) */}
-                      <Area type="monotone" dataKey="rangePos" stroke="none"
-                        fill="url(#gGanhoPosFolio)" isAnimationActive={false} />
-
-                      {/* Range area vermelha: preenche entre patrimônio e aplicado quando patrimônio < aplicado (prejuízo) */}
-                      <Area type="monotone" dataKey="rangeNeg" stroke="#F0465A" strokeWidth={1} strokeOpacity={0.4}
-                        fill="url(#gGanhoNegFolio)" isAnimationActive={false} />
-
-                      {/* Linha de base: Valor Aplicado (dourado dessaturado) */}
-                      <Area type="monotone" dataKey="aplicado" stroke="#C9A86A" strokeWidth={2}
-                        fill="none" dot={false} activeDot={false} />
-
-                      {/* Linha do Patrimônio real por cima de tudo */}
-                      <Area type="monotone" dataKey="patrimonio" stroke="#4F8EF7" strokeWidth={2.5}
-                        fill="none" dot={false} activeDot={{ r: 4, fill: "#4F8EF7" }} />
-                    </AreaChart>
+                      <Bar dataKey="patrimonio" name="Patrimônio investido" radius={[4, 4, 0, 0]} isAnimationActive={false}>
+                        {equityData.map((point) => <Cell key={point.date} fill={point.ganho != null && point.ganho < 0 ? "#F0465A" : "#22B978"} />)}
+                      </Bar>
+                      <Line type="monotone" dataKey="aplicado" name="Valor aplicado" stroke="#C9A86A" strokeWidth={2} dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
+                    </BarChart>
                   </ResponsiveContainer>
                 </>
               );

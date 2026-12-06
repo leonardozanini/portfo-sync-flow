@@ -39,39 +39,81 @@ async function snapshotOneUser(supabaseAdmin: any, userId: string, asOfDate: str
   // Só transações até a data alvo — essencial pro backfill de meses passados
   const { data: txs } = await supabaseAdmin
     .from("transactions")
-    .select("asset_id, tx_type, quantity, unit_price, fees, currency, occurred_at")
+    .select("asset_id, tx_type, quantity, unit_price, fees, currency, occurred_at, created_at, metadata")
     .eq("user_id", userId)
-    .lte("occurred_at", asOfDate);
+    .lte("occurred_at", asOfDate)
+    .order("occurred_at", { ascending: true })
+    .order("created_at", { ascending: true });
 
   if (!txs?.length) return false;
 
   const fxMap = await buildFxMap(supabaseAdmin, asOfDate);
+  const { data: adjustments } = await supabaseAdmin
+    .from("crypto_average_price_adjustments")
+    .select("asset_id, average_price, currency, adjusted_at, created_at")
+    .eq("user_id", userId)
+    .lte("adjusted_at", `${asOfDate}T23:59:59.999Z`)
+    .order("adjusted_at", { ascending: true })
+    .order("created_at", { ascending: true });
 
-  // Investido total (até a data alvo)
-  let investedBRL = 0;
-  for (const t of txs) {
-    const qty = Number(t.quantity);
-    const price = Number(t.unit_price);
-    const fees = Number(t.fees ?? 0);
-    const total = qty * price + fees;
-    const rate = getRate(fxMap, t.currency, "BRL");
-    if (t.tx_type === "buy") investedBRL += total * rate;
-    else if (t.tx_type === "sell") investedBRL -= total * rate;
-  }
-
-  // Posição por ativo (até a data alvo) — compra soma, venda subtrai, transferência
-  // só reduz pela taxa de rede (mesma lógica do resto do Folio)
-  const positions = new Map<string, { qty: number; currency: string }>();
-  for (const t of txs) {
-    const pos = positions.get(t.asset_id) ?? { qty: 0, currency: t.currency };
-    if (t.tx_type === "buy") pos.qty += Number(t.quantity);
-    else if (t.tx_type === "sell") pos.qty -= Number(t.quantity);
-    else if (t.tx_type === "transfer") {
-      const feeQty = Number((t as any).metadata?.fee_quantity ?? 0);
-      pos.qty -= feeQty;
+  // O patrimônio investido acompanha o custo médio das posições que continuam
+  // abertas. Uma venda reduz esse custo pela quantidade vendida; o valor recebido
+  // fica como caixa fora do cálculo, conforme a convenção do dashboard.
+  type Position = { qty: number; invested: number; currency: string };
+  type Event = { at: number; order: number; tx?: any; adjustment?: any };
+  const eventsByAsset = new Map<string, Event[]>();
+  let eventOrder = 0;
+  for (const tx of txs) {
+    const occurred = new Date(tx.occurred_at);
+    const created = new Date(tx.created_at);
+    if (!Number.isNaN(created.getTime())) {
+      occurred.setUTCHours(created.getUTCHours(), created.getUTCMinutes(), created.getUTCSeconds(), created.getUTCMilliseconds());
     }
-    positions.set(t.asset_id, pos);
+    const events = eventsByAsset.get(tx.asset_id) ?? [];
+    events.push({ at: occurred.getTime(), order: eventOrder++, tx });
+    eventsByAsset.set(tx.asset_id, events);
   }
+  for (const adjustment of adjustments ?? []) {
+    const events = eventsByAsset.get(adjustment.asset_id) ?? [];
+    events.push({ at: new Date(adjustment.adjusted_at).getTime(), order: eventOrder++, adjustment });
+    eventsByAsset.set(adjustment.asset_id, events);
+  }
+
+  const positions = new Map<string, Position>();
+  for (const [assetId, events] of eventsByAsset) {
+    events.sort((a, b) => a.at - b.at || a.order - b.order);
+    const position: Position = { qty: 0, invested: 0, currency: "BRL" };
+    for (const event of events) {
+      if (event.adjustment) {
+        if (position.qty > 0) {
+          position.invested = Number(event.adjustment.average_price) * position.qty;
+          position.currency = event.adjustment.currency;
+        }
+        continue;
+      }
+      const tx = event.tx;
+      const qty = Number(tx.quantity);
+      const price = Number(tx.unit_price);
+      const fees = Number(tx.fees ?? 0);
+      position.currency = tx.currency;
+      if (tx.tx_type === "buy") {
+        position.qty += qty;
+        position.invested += qty * price + fees;
+      } else if (tx.tx_type === "sell" && position.qty > 0) {
+        const soldQty = Math.min(qty, position.qty);
+        position.invested = Math.max(0, position.invested - (position.invested / position.qty) * soldQty);
+        position.qty = Math.max(0, position.qty - soldQty);
+      } else if (tx.tx_type === "transfer") {
+        const feeQty = Number(tx.metadata?.fee_quantity ?? 0);
+        position.qty = Math.max(0, position.qty - feeQty);
+      }
+    }
+    positions.set(assetId, position);
+  }
+  const investedBRL = [...positions.values()].reduce((sum, position) => {
+    if (position.qty <= 0) return sum;
+    return sum + position.invested * getRate(fxMap, position.currency, "BRL");
+  }, 0);
 
   // Preço de cada ativo NA DATA ALVO (histórico, não o mais recente hoje)
   const assetIds = [...positions.keys()];

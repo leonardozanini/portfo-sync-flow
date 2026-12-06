@@ -522,6 +522,9 @@ function Dashboard() {
 
   const openNew = (p?: TxPreset) => { setPreset(p); setOpen(true); };
   const openLots = (a: { id: string; symbol: string }) => setLotsAsset(a);
+  const scrollToAssetClass = (assetClass: AssetClass) => {
+    document.getElementById(`asset-group-${assetClass}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
   const getQueueFn = useServerFn(getDividendSyncQueue);
   const syncAssetFn = useServerFn(syncAssetDividends);
@@ -599,11 +602,12 @@ function Dashboard() {
       ...item,
       pct: t.patrimonio > 0 ? (item.valueBRL / t.patrimonio) * 100 : 0,
       topPositions: item.positions.slice(0, 3),
+      remainingPositions: item.positions.slice(3),
       remainingValueBRL: item.positions.slice(3).reduce((sum, asset) => sum + asset.balanceBRL, 0),
       details: [],
     });
     return [
-      ...topClasses.map(withPositionDetails),
+      ...topClasses.map((item, index) => withPositionDetails({ ...item, tone: (["blue", "violet", "green"] as const)[index] })),
       {
         title: "Outros",
         classes: otherClassNames,
@@ -612,6 +616,7 @@ function Dashboard() {
         valueBRL: otherValueBRL,
         pct: t.patrimonio > 0 ? (otherValueBRL / t.patrimonio) * 100 : 0,
         topPositions: otherPositions.slice(0, 3),
+        remainingPositions: otherPositions.slice(3),
         remainingValueBRL: otherPositions.slice(3).reduce((sum, asset) => sum + asset.balanceBRL, 0),
         details: remainingClasses.map((definition) => ({
           label: definition.title,
@@ -1280,7 +1285,7 @@ function AssetGroupCard({
   const { columns, toggle } = useColumnVisibility(group.assetClass);
 
   return (
-    <Card className="overflow-hidden">
+    <Card id={`asset-group-${group.assetClass}`} className="overflow-hidden scroll-mt-24">
       <Collapsible open={open} onOpenChange={setOpen}>
         <CollapsibleTrigger asChild>
           <button className="flex w-full items-center gap-4 px-4 py-3 text-left hover:bg-muted/40 transition">

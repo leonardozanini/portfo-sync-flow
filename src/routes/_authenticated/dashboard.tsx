@@ -570,13 +570,19 @@ function Dashboard() {
       { title: "Outros", classes: ["etf", "etf_intl", "crypto", "fund", "cash", "other"] as AssetClass[], icon: Layers, tone: "amber" },
     ];
     return definitions.map((definition) => {
-      const valueBRL = data.groups
-        .filter((group) => definition.classes.includes(group.assetClass))
-        .reduce((sum, group) => sum + group.totalValueBRL, 0);
+      const groups = data.groups.filter((group) => definition.classes.includes(group.assetClass));
+      const valueBRL = groups.reduce((sum, group) => sum + group.totalValueBRL, 0);
+      const positions = groups.flatMap((group) => group.assets)
+        .filter((asset) => asset.balanceBRL > 0)
+        .sort((a, b) => b.balanceBRL - a.balanceBRL);
+      const topPositions = positions.slice(0, 3);
+      const remainingValueBRL = positions.slice(3).reduce((sum, asset) => sum + asset.balanceBRL, 0);
       return {
         ...definition,
         valueBRL,
         pct: t.patrimonio > 0 ? (valueBRL / t.patrimonio) * 100 : 0,
+        topPositions,
+        remainingValueBRL,
       };
     });
   }, [data.groups, t.patrimonio]);
@@ -701,6 +707,24 @@ function Dashboard() {
                   </div>
                   <p className="mt-0.5 truncate text-lg font-semibold tabular-nums">{formatMoney(convert(item.valueBRL, currency), currency)}</p>
                   <p className="text-xs text-muted-foreground">{item.pct.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}% do patrimônio</p>
+                  {(item.topPositions.length > 0 || item.remainingValueBRL > 0) && (
+                    <div className="mt-3 space-y-1.5 border-t border-border/60 pt-2.5">
+                      {item.topPositions.map((asset) => (
+                        <div key={asset.assetId} className="flex items-center justify-between gap-2 text-xs">
+                          <span className="min-w-0 truncate text-muted-foreground" title={`${asset.symbol} · ${ASSET_CLASS_LABEL[asset.assetClass]}`}>
+                            {asset.symbol}<span className="ml-1 opacity-70">· {ASSET_CLASS_LABEL[asset.assetClass]}</span>
+                          </span>
+                          <span className="shrink-0 font-medium tabular-nums">{formatMoney(convert(asset.balanceBRL, currency), currency)}</span>
+                        </div>
+                      ))}
+                      {item.remainingValueBRL > 0 && (
+                        <div className="flex items-center justify-between gap-2 border-t border-border/40 pt-1.5 text-xs">
+                          <span className="text-muted-foreground">Demais posições</span>
+                          <span className="shrink-0 font-medium tabular-nums">{formatMoney(convert(item.remainingValueBRL, currency), currency)}</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               </CardContent>
             </Card>

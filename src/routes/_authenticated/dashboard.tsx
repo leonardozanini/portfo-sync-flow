@@ -26,7 +26,7 @@ import {
   Layers, ListOrdered, Trash2, Info, CircleAlert, SplitSquareHorizontal, Pencil, StickyNote, Loader2,
 } from "lucide-react";
 import {
-  ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, ReferenceLine,
+  ResponsiveContainer, BarChart, Bar, Rectangle, XAxis, YAxis, Tooltip, CartesianGrid, ReferenceLine,
   PieChart, Pie, Cell,
 } from "recharts";
 import { useDisplayCurrency } from "@/components/CurrencySwitcher";
@@ -843,7 +843,7 @@ function Dashboard() {
                         tickFormatter={(v) => formatMoney(Number(v), currency).replace(/[,.]00$/, "")} />
                       <Tooltip content={<CustomTooltip />} cursor={{ stroke: "var(--color-border)", strokeWidth: 1 }} />
                       <ReferenceLine y={0} stroke="var(--color-muted-foreground)" strokeOpacity={0.5} />
-                      <Bar dataKey="aplicado" name="Capital aportado" stackId="equity" fill="#22B978" radius={[0, 0, 0, 0]} isAnimationActive={false} />
+                      <Bar dataKey="aplicado" name="Capital aportado" stackId="equity" fill="#22B978" shape={(props: any) => <Rectangle {...props} radius={props.payload?.valorizacao > 0 ? [0, 0, 0, 0] : [4, 4, 0, 0]} />} isAnimationActive={false} />
                       <Bar dataKey="valorizacao" name="Valorização de capital" stackId="equity" fill="#22B978" fillOpacity={0.48} radius={[4, 4, 0, 0]} isAnimationActive={false} />
                       <Bar dataKey="desvalorizacao" name="Desvalorização de capital" stackId="equity" fill="#F0465A" fillOpacity={0.48} radius={[4, 4, 0, 0]} isAnimationActive={false} />
                     </BarChart>

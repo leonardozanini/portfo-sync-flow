@@ -26,7 +26,7 @@ import {
   Layers, ListOrdered, Trash2, Info, CircleAlert, SplitSquareHorizontal, Pencil, StickyNote, Loader2,
 } from "lucide-react";
 import {
-  ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid,
+  ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, ReferenceLine,
   PieChart, Pie, Cell,
 } from "recharts";
 import { useDisplayCurrency } from "@/components/CurrencySwitcher";
@@ -796,8 +796,8 @@ function Dashboard() {
                   aplicado,
                   patrimonio,
                   ganho,
-                  ganhoRange: ganho != null && ganho > 0 ? [aplicado, patrimonio] : null,
-                  perdaRange: ganho != null && ganho < 0 ? [patrimonio, aplicado] : null,
+                  valorizacao: ganho != null && ganho > 0 ? ganho : 0,
+                  desvalorizacao: ganho != null && ganho < 0 ? ganho : 0,
                   complete: point.complete,
                 };
               });
@@ -835,16 +835,17 @@ function Dashboard() {
                     <LegendDot color="rgba(240,70,90,0.5)" label="Desvalorização de capital" />
                   </div>
                   <ResponsiveContainer width="100%" height="90%">
-                    <BarChart data={equityData} margin={{ top: 8, right: 4, left: 0, bottom: 0 }} barCategoryGap="18%" barGap="-100%">
+                    <BarChart data={equityData} margin={{ top: 8, right: 4, left: 0, bottom: 4 }} barCategoryGap="18%">
                       <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" vertical={false} />
                       <XAxis dataKey="date" fontSize={11} stroke="var(--color-muted-foreground)" axisLine={false} tickLine={false} />
                       <YAxis fontSize={11} stroke="var(--color-muted-foreground)" axisLine={false} tickLine={false}
                         domain={["auto", "auto"]}
                         tickFormatter={(v) => formatMoney(Number(v), currency).replace(/[,.]00$/, "")} />
                       <Tooltip content={<CustomTooltip />} cursor={{ stroke: "var(--color-border)", strokeWidth: 1 }} />
-                      <Bar dataKey="aplicado" name="Capital aportado" fill="#22B978" radius={[4, 4, 0, 0]} isAnimationActive={false} />
-                      <Bar dataKey="ganhoRange" name="Valorização de capital" fill="#22B978" fillOpacity={0.48} radius={[4, 4, 0, 0]} isAnimationActive={false} />
-                      <Bar dataKey="perdaRange" name="Desvalorização de capital" fill="#F0465A" fillOpacity={0.48} radius={[4, 4, 0, 0]} isAnimationActive={false} />
+                      <ReferenceLine y={0} stroke="var(--color-muted-foreground)" strokeOpacity={0.5} />
+                      <Bar dataKey="aplicado" name="Capital aportado" stackId="equity" fill="#22B978" radius={[4, 4, 0, 0]} isAnimationActive={false} />
+                      <Bar dataKey="valorizacao" name="Valorização de capital" stackId="equity" fill="#22B978" fillOpacity={0.48} radius={[4, 4, 0, 0]} isAnimationActive={false} />
+                      <Bar dataKey="desvalorizacao" name="Desvalorização de capital" stackId="equity" fill="#F0465A" fillOpacity={0.48} radius={[0, 0, 4, 4]} isAnimationActive={false} />
                     </BarChart>
                   </ResponsiveContainer>
                 </>

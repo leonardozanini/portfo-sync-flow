@@ -835,7 +835,7 @@ function Dashboard() {
                     <LegendDot color="rgba(240,70,90,0.5)" label="Desvalorização de capital" />
                   </div>
                   <ResponsiveContainer width="100%" height="90%">
-                    <BarChart data={equityData} margin={{ top: 8, right: 4, left: 0, bottom: 4 }} barCategoryGap="18%">
+                    <BarChart data={equityData} margin={{ top: 8, right: 4, left: 0, bottom: 4 }} barCategoryGap="18%" stackOffset="sign">
                       <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" vertical={false} />
                       <XAxis dataKey="date" fontSize={11} stroke="var(--color-muted-foreground)" axisLine={false} tickLine={false} />
                       <YAxis fontSize={11} stroke="var(--color-muted-foreground)" axisLine={false} tickLine={false}

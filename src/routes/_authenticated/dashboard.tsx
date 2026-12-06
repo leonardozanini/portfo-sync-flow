@@ -502,6 +502,7 @@ function Dashboard() {
   const [lotsAsset, setLotsAsset] = useState<{ id: string; symbol: string } | null>(null);
   const [moversOpen, setMoversOpen] = useState(false);
   const [otherAllocationOpen, setOtherAllocationOpen] = useState(false);
+  const [topPositionsOpen, setTopPositionsOpen] = useState(false);
   const [splitAsset, setSplitAsset] = useState<{ id: string; symbol: string } | null>(null);
   const [averagePriceAsset, setAveragePriceAsset] = useState<{ id: string; symbol: string; avgPrice: number; currency: string } | null>(null);
   const [noteAsset, setNoteAsset] = useState<{ id: string; symbol: string; note: string } | null>(null);

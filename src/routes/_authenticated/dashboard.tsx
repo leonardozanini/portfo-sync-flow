@@ -567,42 +567,62 @@ function Dashboard() {
       { title: "Ações", classes: ["stock", "stock_intl"] as AssetClass[], icon: Landmark, tone: "blue" },
       { title: "FIIs", classes: ["reit", "reit_intl"] as AssetClass[], icon: Building2, tone: "violet" },
       { title: "Renda Fixa", classes: ["fixed_income"] as AssetClass[], icon: PiggyBank, tone: "green" },
-      { title: "Outros", classes: ["etf", "etf_intl", "crypto", "fund", "cash", "other"] as AssetClass[], icon: Layers, tone: "amber" },
+      { title: "ETFs", classes: ["etf", "etf_intl"] as AssetClass[], icon: Layers, tone: "amber" },
+      { title: "Criptomoedas", classes: ["crypto"] as AssetClass[], icon: Bitcoin, tone: "blue" },
+      { title: "Fundos", classes: ["fund"] as AssetClass[], icon: Layers, tone: "violet" },
+      { title: "Caixa", classes: ["cash"] as AssetClass[], icon: PiggyBank, tone: "green" },
+      { title: "Outros ativos", classes: ["other"] as AssetClass[], icon: Layers, tone: "amber" },
     ];
-    return definitions.map((definition) => {
+    const ranked = definitions.map((definition) => {
       const groups = data.groups.filter((group) => definition.classes.includes(group.assetClass));
       const valueBRL = groups.reduce((sum, group) => sum + group.totalValueBRL, 0);
       const positions = groups.flatMap((group) => group.assets)
         .filter((asset) => asset.balanceBRL > 0)
         .sort((a, b) => b.balanceBRL - a.balanceBRL);
-      const topPositions = positions.slice(0, 3);
-      const remainingValueBRL = positions.slice(3).reduce((sum, asset) => sum + asset.balanceBRL, 0);
       return {
         ...definition,
         valueBRL,
-        pct: t.patrimonio > 0 ? (valueBRL / t.patrimonio) * 100 : 0,
-        topPositions,
-        remainingValueBRL,
+        positions,
       };
+    }).filter((item) => item.valueBRL > 0).sort((a, b) => b.valueBRL - a.valueBRL);
+    const topClasses = ranked.slice(0, 3);
+    const topClassTitles = new Set(topClasses.map((item) => item.title));
+    const remainingClasses = definitions.filter((item) => !topClassTitles.has(item.title));
+    const otherClassNames = remainingClasses.flatMap((item) => item.classes);
+    const otherGroups = data.groups.filter((group) => otherClassNames.includes(group.assetClass));
+    const otherPositions = otherGroups.flatMap((group) => group.assets)
+      .filter((asset) => asset.balanceBRL > 0)
+      .sort((a, b) => b.balanceBRL - a.balanceBRL);
+    const otherValueBRL = otherGroups.reduce((sum, group) => sum + group.totalValueBRL, 0);
+    const withPositionDetails = (item: typeof ranked[number]) => ({
+      ...item,
+      pct: t.patrimonio > 0 ? (item.valueBRL / t.patrimonio) * 100 : 0,
+      topPositions: item.positions.slice(0, 3),
+      remainingValueBRL: item.positions.slice(3).reduce((sum, asset) => sum + asset.balanceBRL, 0),
+      details: [],
     });
-  }, [data.groups, t.patrimonio]);
-  const otherAllocationDetails = useMemo(() => {
-    const definitions: { label: string; assetClass: AssetClass }[] = [
-      { label: "ETFs", assetClass: "etf" },
-      { label: "ETFs internacionais", assetClass: "etf_intl" },
-      { label: "Criptomoedas", assetClass: "crypto" },
-      { label: "Fundos", assetClass: "fund" },
-      { label: "Caixa", assetClass: "cash" },
-      { label: "Outros ativos", assetClass: "other" },
+    return [
+      ...topClasses.map(withPositionDetails),
+      {
+        title: "Outros",
+        classes: otherClassNames,
+        icon: Layers,
+        tone: "amber",
+        valueBRL: otherValueBRL,
+        pct: t.patrimonio > 0 ? (otherValueBRL / t.patrimonio) * 100 : 0,
+        topPositions: otherPositions.slice(0, 3),
+        remainingValueBRL: otherPositions.slice(3).reduce((sum, asset) => sum + asset.balanceBRL, 0),
+        details: remainingClasses.map((definition) => ({
+          label: definition.title,
+          valueBRL: data.groups
+            .filter((group) => definition.classes.includes(group.assetClass))
+            .reduce((sum, group) => sum + group.totalValueBRL, 0),
+        })).filter((item) => item.valueBRL > 0),
+      },
     ];
-    return definitions.map((definition) => ({
-      ...definition,
-      valueBRL: data.groups
-        .filter((group) => group.assetClass === definition.assetClass)
-        .reduce((sum, group) => sum + group.totalValueBRL, 0),
-    }));
-  }, [data.groups]);
-  const otherAllocationTotalBRL = otherAllocationDetails.reduce((sum, item) => sum + item.valueBRL, 0);
+  }, [data.groups, t.patrimonio]);
+  const otherAllocationDetails = allocationKpis.find((item) => item.title === "Outros")?.details ?? [];
+  const otherAllocationTotalBRL = allocationKpis.find((item) => item.title === "Outros")?.valueBRL ?? 0;
 
   return (
     <div className="space-y-6">
@@ -917,54 +937,66 @@ function Dashboard() {
 
       {/* Maiores posições */}
       <Card className="overflow-hidden rounded-2xl border-border/70 bg-card shadow-sm">
-        <CardHeader className="flex flex-row items-center justify-between gap-3 pb-2">
-          <div>
-            <CardTitle className="text-base">Maiores posições</CardTitle>
-            <p className="mt-1 text-sm text-muted-foreground">Os ativos com maior peso na carteira</p>
-          </div>
-          <Badge variant="secondary" className="shrink-0">{topPositions.length} ativos</Badge>
-        </CardHeader>
-        <CardContent className="pt-0">
-          {topPositions.length === 0 ? (
-            <div className="py-8 text-center text-sm text-muted-foreground">Adicione ativos para ver suas maiores posições.</div>
-          ) : (
-            <div className="divide-y divide-border/70">
-              {topPositions.map((asset, index) => {
-                const pct = t.patrimonio > 0 ? (asset.balanceBRL / t.patrimonio) * 100 : 0;
-                return (
-                  <button
-                    key={asset.assetId}
-                    type="button"
-                    onClick={() => openLots({ id: asset.assetId, symbol: asset.symbol })}
-                    className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-lg px-2 py-3 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                    aria-label={`Ver lançamentos de ${asset.symbol}, ${formatMoney(convert(asset.balanceBRL, currency), currency)}, ${pct.toFixed(1)}% da carteira`}
-                  >
-                    <div className="relative">
-                      <AssetLogo symbol={asset.symbol} assetClass={asset.assetClass} cmcId={asset.cmcId} logoUrl={asset.logoUrl} size={36} />
-                      <span className="absolute -bottom-1 -right-1 grid h-4 w-4 place-items-center rounded-full border border-card bg-muted text-[9px] font-semibold text-muted-foreground">
-                        {index + 1}
-                      </span>
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-baseline gap-2">
-                        <span className="truncate text-sm font-semibold">{asset.symbol}</span>
-                        <span className="truncate text-xs text-muted-foreground">{asset.name ?? asset.symbol}</span>
-                      </div>
-                      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
-                        <div className="h-full rounded-full bg-primary/70" style={{ width: `${Math.max(0, Math.min(pct, 100))}%` }} />
-                      </div>
-                    </div>
-                    <div className="text-right">
-                      <div className="whitespace-nowrap text-sm font-semibold tabular-nums">{formatMoney(convert(asset.balanceBRL, currency), currency)}</div>
-                      <div className="mt-1 text-xs tabular-nums text-muted-foreground">{pct.toFixed(1)}% da carteira</div>
-                    </div>
-                  </button>
-                );
-              })}
+        <Collapsible open={topPositionsOpen} onOpenChange={setTopPositionsOpen}>
+          <CardHeader className="flex flex-row items-center justify-between gap-3 pb-2">
+            <div>
+              <CardTitle className="text-base">Maiores posições</CardTitle>
+              <p className="mt-1 text-sm text-muted-foreground">Os ativos com maior peso na carteira</p>
             </div>
-          )}
-        </CardContent>
+            <div className="flex items-center gap-2">
+              <Badge variant="secondary" className="shrink-0">{topPositions.length} ativos</Badge>
+              <CollapsibleTrigger asChild>
+                <Button type="button" variant="ghost" size="icon" className="h-8 w-8" aria-label={topPositionsOpen ? "Ocultar maiores posições" : "Mostrar maiores posições"}>
+                  <ChevronDown className={`h-4 w-4 transition-transform ${topPositionsOpen ? "rotate-180" : ""}`} />
+                </Button>
+              </CollapsibleTrigger>
+            </div>
+          </CardHeader>
+          <CollapsibleContent>
+            <CardContent className="pt-0">
+              {topPositions.length === 0 ? (
+                <div className="py-8 text-center text-sm text-muted-foreground">Adicione ativos para ver suas maiores posições.</div>
+              ) : (
+                <div className="divide-y divide-border/70">
+                  {topPositions.map((asset, index) => {
+                    const pct = t.patrimonio > 0 ? (asset.balanceBRL / t.patrimonio) * 100 : 0;
+                    return (
+                      <button
+                        key={asset.assetId}
+                        type="button"
+                        onClick={() => openLots({ id: asset.assetId, symbol: asset.symbol })}
+                        className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-lg px-2 py-3 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                        aria-label={`Ver lançamentos de ${asset.symbol}, ${formatMoney(convert(asset.balanceBRL, currency), currency)}, ${pct.toFixed(1)}% da carteira`}
+                      >
+                        <div className="relative">
+                          <AssetLogo symbol={asset.symbol} assetClass={asset.assetClass} cmcId={asset.cmcId} logoUrl={asset.logoUrl} size={36} />
+                          <span className="absolute -bottom-1 -right-1 grid h-4 w-4 place-items-center rounded-full border border-card bg-muted text-[9px] font-semibold text-muted-foreground">
+                            {index + 1}
+                          </span>
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-baseline gap-2">
+                            <span className="truncate text-sm font-semibold">{asset.symbol}</span>
+                            <span className="truncate text-xs text-muted-foreground">{asset.name ?? asset.symbol}</span>
+                          </div>
+                          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
+                            <div className="h-full rounded-full bg-primary/70" style={{ width: `${Math.max(0, Math.min(pct, 100))}%` }} />
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <div className="whitespace-nowrap text-sm font-semibold tabular-nums">{formatMoney(convert(asset.balanceBRL, currency), currency)}</div>
+                          <div className="mt-1 text-xs tabular-nums text-muted-foreground">{pct.toFixed(1)}% da carteira</div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </CardContent>
+          </CollapsibleContent>
+        </Collapsible>
       </Card>
+
 
       {/* Meus Ativos */}
       <section className="space-y-3">

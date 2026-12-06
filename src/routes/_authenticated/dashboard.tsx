@@ -26,7 +26,7 @@ import {
   Layers, ListOrdered, Trash2, Info, CircleAlert, SplitSquareHorizontal, Pencil, StickyNote, Loader2,
 } from "lucide-react";
 import {
-  ResponsiveContainer, BarChart, Bar, Line, XAxis, YAxis, Tooltip, CartesianGrid,
+  ResponsiveContainer, ComposedChart, Bar, Area, XAxis, YAxis, Tooltip, CartesianGrid,
   PieChart, Pie, Cell,
 } from "recharts";
 import { useDisplayCurrency } from "@/components/CurrencySwitcher";
@@ -790,7 +790,16 @@ function Dashboard() {
               const equityData = selectedEquity.map((point) => {
                 const aplicado = convert(point.aplicado, currency);
                 const patrimonio = point.patrimonio == null ? null : convert(point.patrimonio, currency);
-                return { date: point.date, aplicado, patrimonio, ganho: patrimonio == null ? null : patrimonio - aplicado, complete: point.complete };
+                const ganho = patrimonio == null ? null : patrimonio - aplicado;
+                return {
+                  date: point.date,
+                  aplicado,
+                  patrimonio,
+                  ganho,
+                  ganhoRange: ganho != null && ganho > 0 ? [aplicado, patrimonio] : null,
+                  perdaRange: ganho != null && ganho < 0 ? [patrimonio, aplicado] : null,
+                  complete: point.complete,
+                };
               });
               const CustomTooltip = ({ active, payload, label }: any) => {
                 if (!active || !payload?.length) return null;
@@ -806,7 +815,7 @@ function Dashboard() {
                       <span style={{ color: "#111827", fontSize: 12, fontWeight: 600, marginLeft: "auto" }}>{patrimonio == null ? "Sem cotação histórica" : formatMoney(patrimonio, currency)}</span>
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
-                      <span style={{ width: 10, height: 10, borderRadius: 2, background: "#C9A86A", display: "inline-block", flexShrink: 0 }} />
+                      <span style={{ width: 10, height: 10, borderRadius: 2, background: "#22B978", display: "inline-block", flexShrink: 0 }} />
                       <span style={{ color: "#6b7280", fontSize: 12 }}>Valor aplicado</span>
                       <span style={{ color: "#111827", fontSize: 12, fontWeight: 600, marginLeft: "auto" }}>{formatMoney(aplicado, currency)}</span>
                     </div>
@@ -821,22 +830,22 @@ function Dashboard() {
               return (
                 <>
                   <div className="mb-2 flex items-center gap-4 text-xs">
-                    <LegendDot color="#22B978" label="Patrimônio atual" />
-                    <LegendDot color="#C9A86A" label="Valor aplicado" />
+                    <LegendDot color="rgba(34,185,120,0.5)" label="Valorização de capital" />
+                    <LegendDot color="#22B978" label="Capital aportado" />
+                    <LegendDot color="rgba(240,70,90,0.5)" label="Desvalorização de capital" />
                   </div>
                   <ResponsiveContainer width="100%" height="90%">
-                    <BarChart data={equityData} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
+                    <ComposedChart data={equityData} margin={{ top: 8, right: 4, left: 0, bottom: 0 }} barCategoryGap="18%">
                       <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" vertical={false} />
                       <XAxis dataKey="date" fontSize={11} stroke="var(--color-muted-foreground)" axisLine={false} tickLine={false} />
                       <YAxis fontSize={11} stroke="var(--color-muted-foreground)" axisLine={false} tickLine={false}
                         domain={["auto", "auto"]}
                         tickFormatter={(v) => formatMoney(Number(v), currency).replace(/[,.]00$/, "")} />
                       <Tooltip content={<CustomTooltip />} cursor={{ stroke: "var(--color-border)", strokeWidth: 1 }} />
-                      <Bar dataKey="patrimonio" name="Patrimônio investido" radius={[4, 4, 0, 0]} isAnimationActive={false}>
-                        {equityData.map((point) => <Cell key={point.date} fill={point.ganho != null && point.ganho < 0 ? "#F0465A" : "#22B978"} />)}
-                      </Bar>
-                      <Line type="monotone" dataKey="aplicado" name="Valor aplicado" stroke="#C9A86A" strokeWidth={2} dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
-                    </BarChart>
+                      <Bar dataKey="aplicado" name="Capital aportado" fill="#22B978" radius={[4, 4, 0, 0]} isAnimationActive={false} />
+                      <Area type="stepAfter" dataKey="ganhoRange" name="Valorização de capital" stroke="none" fill="#22B978" fillOpacity={0.48} connectNulls={false} isAnimationActive={false} />
+                      <Area type="stepAfter" dataKey="perdaRange" name="Desvalorização de capital" stroke="none" fill="#F0465A" fillOpacity={0.48} connectNulls={false} isAnimationActive={false} />
+                    </ComposedChart>
                   </ResponsiveContainer>
                 </>
               );

@@ -845,7 +845,7 @@ function Dashboard() {
                       <ReferenceLine y={0} stroke="var(--color-muted-foreground)" strokeOpacity={0.5} />
                       <Bar dataKey="aplicado" name="Capital aportado" stackId="equity" fill="#22B978" radius={[4, 4, 0, 0]} isAnimationActive={false} />
                       <Bar dataKey="valorizacao" name="Valorização de capital" stackId="equity" fill="#22B978" fillOpacity={0.48} radius={[4, 4, 0, 0]} isAnimationActive={false} />
-                      <Bar dataKey="desvalorizacao" name="Desvalorização de capital" stackId="equity" fill="#F0465A" fillOpacity={0.48} radius={[0, 0, 4, 4]} isAnimationActive={false} />
+                      <Bar dataKey="desvalorizacao" name="Desvalorização de capital" stackId="equity" fill="#F0465A" fillOpacity={0.48} radius={[4, 4, 0, 0]} isAnimationActive={false} />
                     </BarChart>
                   </ResponsiveContainer>
                 </>

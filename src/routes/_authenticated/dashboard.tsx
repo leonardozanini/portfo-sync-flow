@@ -821,7 +821,7 @@ function Dashboard() {
               return (
                 <>
                   <div className="mb-2 flex items-center gap-4 text-xs">
-                    <LegendDot color="#22B978" label="Patrimônio investido" />
+                    <LegendDot color="#22B978" label="Patrimônio atual" />
                     <LegendDot color="#C9A86A" label="Valor aplicado" />
                   </div>
                   <ResponsiveContainer width="100%" height="90%">

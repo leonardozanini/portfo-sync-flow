@@ -130,6 +130,7 @@ export type DashboardData = {
   allocation: { name: string; assetClass: AssetClass; valueBRL: number; pct: number }[];
   brokerAllocation: { id: string | null; name: string; color: string; valueBRL: number; pct: number }[];
   equity: { date: string; aplicado: number; ganho: number }[];
+  equityByAssetClass: { date: string; assetClass: AssetClass | "all"; aplicado: number; patrimonio: number | null; ganho: number | null; complete: boolean }[];
   groups: AssetGroup[];
 };
 
@@ -661,8 +662,9 @@ export const getDashboard = createServerFn({ method: "GET" })
           agg.invested += qty * price + fees;
         } else if (t.tx_type === "sell") {
           const avg = agg.qty > 0 ? agg.invested / agg.qty : price;
-          agg.invested -= qty * avg;
-          agg.qty -= qty;
+          const soldQty = Math.min(qty, agg.qty);
+          agg.invested = Math.max(0, agg.invested - soldQty * avg);
+          agg.qty = Math.max(0, agg.qty - soldQty);
         } else if (t.tx_type === "transfer") {
           const feeQty = Number((t.metadata as any)?.fee_quantity ?? 0);
           agg.qty -= feeQty;
@@ -759,10 +761,15 @@ export const getDashboard = createServerFn({ method: "GET" })
       pct: totalValueBRL > 0 ? (g.totalValueBRL / totalValueBRL) * 100 : 0,
     }));
 
-    // Equity history: cumulative invested + value-at-month-end from snapshots if present,
-    // otherwise derive monthly cumulative invested from transactions.
+    // History is based on the cost basis of positions still held at each month end.
+    // Sales reduce the basis by the average cost of the units sold, not by sale proceeds.
     const snapshots = (snapshotsRes.data ?? []) as Array<{ snapshot_date: string; total_value: number; total_invested: number; pnl: number }>;
-    const equity = buildEquityHistory(txs, toBRL, totalValueBRL, snapshots);
+    const equityByAssetClass = buildEquityHistoryByAssetClass({
+      txs, assets, prices, fxRows, costBasisAdjustments, snapshots, currentGroups: groups, toBRL,
+    });
+    const equity = equityByAssetClass
+      .filter((point) => point.assetClass === "all")
+      .map((point) => ({ date: point.date, aplicado: point.aplicado, ganho: point.ganho ?? 0 }));
 
     // Broker allocation
     const brokerValueMap = new Map<string, number>(); // brokerId → totalValueBRL
@@ -818,103 +825,203 @@ export const getDashboard = createServerFn({ method: "GET" })
       allocation,
       brokerAllocation,
       equity,
+      equityByAssetClass,
       groups,
     };
   });
 
-function buildEquityHistory(
-  txs: Array<{ occurred_at: string; tx_type: string; quantity: number | string; unit_price: number | string; fees: number | string | null; currency: string }>,
-  toBRL: (amount: number, cur: CurrencyCode) => number,
-  totalCurrentValueBRL: number,
-  snapshots: Array<{ snapshot_date: string; total_value: number; total_invested: number; pnl: number }> = [],
-) {
-  const sortedTxs = [...txs].sort((a, b) =>
-    new Date(a.occurred_at).getTime() - new Date(b.occurred_at).getTime()
-  );
+function buildEquityHistoryByAssetClass({
+  txs, assets, prices, fxRows, costBasisAdjustments, snapshots, currentGroups, toBRL,
+}: {
+  txs: Array<any>;
+  assets: Array<any>;
+  prices: Array<any>;
+  fxRows: Array<any>;
+  costBasisAdjustments: Array<any>;
+  snapshots: Array<{ snapshot_date: string; total_value: number; total_invested: number; pnl: number }>;
+  currentGroups: AssetGroup[];
+  toBRL: (amount: number, cur: CurrencyCode) => number;
+}) {
+  if (txs.length === 0) return [];
 
-  if (sortedTxs.length === 0) return [];
-
-  // Mês atual = último mês mostrado (lado direito do gráfico)
   const now = new Date();
   const currentMonthKey = `${String(now.getMonth() + 1).padStart(2, "0")}/${String(now.getFullYear()).slice(2)}`;
-
-  // Mês do primeiro lançamento
-  const firstTxDate = new Date(sortedTxs[0].occurred_at);
-
-  // Janela: do primeiro lançamento até o mês atual, máximo 24 meses
-  const totalMonths = Math.min(
-    (now.getFullYear() - firstTxDate.getFullYear()) * 12 + (now.getMonth() - firstTxDate.getMonth()) + 1,
-    24
+  const firstTxDate = txs.reduce((earliest, tx) => {
+    const txTime = new Date(tx.occurred_at).getTime();
+    return txTime < earliest ? txTime : earliest;
+  }, Number.POSITIVE_INFINITY);
+  const firstDate = new Date(firstTxDate);
+  const monthCount = Math.min(
+    (now.getFullYear() - firstDate.getFullYear()) * 12 + now.getMonth() - firstDate.getMonth() + 1,
+    24,
   );
-
-  // Gera lista de monthKeys do mais antigo para o mais recente (termina sempre no mês atual)
-  const monthKeys: string[] = [];
-  for (let i = totalMonths - 1; i >= 0; i--) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    const key = `${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getFullYear()).slice(2)}`;
-    monthKeys.push(key);
+  const monthEnds: Array<{ key: string; date: string; cutoff: number }> = [];
+  for (let offset = monthCount - 1; offset >= 0; offset--) {
+    const start = new Date(Date.UTC(now.getFullYear(), now.getMonth() - offset, 1));
+    const end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0, 23, 59, 59, 999));
+    monthEnds.push({
+      key: `${String(start.getUTCMonth() + 1).padStart(2, "0")}/${String(start.getUTCFullYear()).slice(2)}`,
+      date: end.toISOString().slice(0, 10),
+      cutoff: end.getTime(),
+    });
   }
 
-  // Acumula investido até o fim de cada mês
-  const monthlyInvested = new Map<string, number>();
-  let cumInvested = 0;
-  for (const t of sortedTxs) {
-    const d = new Date(t.occurred_at);
-    const cur = t.currency as CurrencyCode;
-    const qty = Number(t.quantity);
-    const price = Number(t.unit_price);
-    const fees = Number(t.fees ?? 0);
-    if (t.tx_type === "buy") cumInvested += toBRL(qty * price + fees, cur);
-    else if (t.tx_type === "sell") cumInvested -= toBRL(qty * price - fees, cur);
-    const key = `${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getFullYear()).slice(2)}`;
-    monthlyInvested.set(key, cumInvested);
+  type Event = { at: number; order: number; tx?: any; adjustment?: any };
+  const eventsByAsset = new Map<string, Event[]>();
+  let order = 0;
+  for (const tx of txs) {
+    const events = eventsByAsset.get(tx.asset_id) ?? [];
+    events.push({ at: positionEventTimestamp(tx.occurred_at, tx.created_at), order: order++, tx });
+    eventsByAsset.set(tx.asset_id, events);
   }
+  for (const adjustment of costBasisAdjustments) {
+    const events = eventsByAsset.get(adjustment.asset_id) ?? [];
+    events.push({ at: new Date(adjustment.adjusted_at).getTime(), order: order++, adjustment });
+    eventsByAsset.set(adjustment.asset_id, events);
+  }
+  for (const events of eventsByAsset.values()) events.sort((a, b) => a.at - b.at || a.order - b.order);
 
-  const finalCumInvested = cumInvested;
-  const currentPnL = totalCurrentValueBRL - finalCumInvested;
+  const assetById = new Map(assets.map((asset) => [asset.id, asset]));
+  const pricesByAsset = new Map<string, Array<{ date: string; value: number }>>();
+  for (const price of prices) {
+    const rows = pricesByAsset.get(price.asset_id) ?? [];
+    rows.push({ date: String(price.price_date), value: Number(price.close_price) });
+    pricesByAsset.set(price.asset_id, rows);
+  }
+  for (const rows of pricesByAsset.values()) rows.sort((a, b) => a.date.localeCompare(b.date));
 
-  const out: { date: string; aplicado: number; ganho: number }[] = [];
-  let lastInvested = 0;
-
-  for (const key of monthKeys) {
-    if (monthlyInvested.has(key)) {
-      lastInvested = monthlyInvested.get(key)!;
+  const fxByPair = new Map<string, Array<{ date: string; rate: number }>>();
+  for (const row of fxRows) {
+    const key = `${row.base}->${row.quote}`;
+    const rows = fxByPair.get(key) ?? [];
+    rows.push({ date: String(row.rate_date), rate: Number(row.rate) });
+    fxByPair.set(key, rows);
+  }
+  for (const rows of fxByPair.values()) rows.sort((a, b) => a.date.localeCompare(b.date));
+  const fxAt = (from: CurrencyCode, date: string) => {
+    if (from === "BRL") return 1;
+    const findRate = (key: string) => {
+      const rows = fxByPair.get(key) ?? [];
+      for (let index = rows.length - 1; index >= 0; index--) {
+        if (rows[index].date <= date) return rows[index].rate;
+      }
+      return null;
+    };
+    const direct = findRate(`${from}->BRL`);
+    if (direct && direct > 0) return direct;
+    const inverse = findRate(`BRL->${from}`);
+    if (inverse && inverse > 0) return 1 / inverse;
+    return null;
+  };
+  const priceAt = (assetId: string, date: string) => {
+    const rows = pricesByAsset.get(assetId) ?? [];
+    for (let index = rows.length - 1; index >= 0; index--) {
+      if (rows[index].date <= date) return rows[index].value;
     }
-    const aplicado = lastInvested;
+    return null;
+  };
+  const classes = new Set<AssetClass>();
+  for (const assetId of eventsByAsset.keys()) {
+    const asset = assetById.get(assetId);
+    if (asset) classes.add(asset.asset_class as AssetClass);
+  }
+  for (const group of currentGroups) classes.add(group.assetClass);
 
-    let ganho: number;
-    if (key === currentMonthKey) {
-      // Mês atual: ganho aberto — usa valor real atual do portfólio
-      ganho = finalCumInvested > 0 && aplicado > 0
-        ? currentPnL * (aplicado / finalCumInvested)
-        : 0;
+  const points: Array<{ date: string; assetClass: AssetClass | "all"; aplicado: number; patrimonio: number | null; ganho: number | null; complete: boolean }> = [];
+  for (const month of monthEnds) {
+    const classTotals = new Map<AssetClass, { invested: number; value: number; complete: boolean }>();
+    for (const assetClass of classes) classTotals.set(assetClass, { invested: 0, value: 0, complete: true });
+
+    if (month.key === currentMonthKey) {
+      for (const group of currentGroups) {
+        classTotals.set(group.assetClass, {
+          invested: group.totalInvestedBRL,
+          value: group.totalValueBRL,
+          complete: true,
+        });
+      }
     } else {
-      // Meses passados: busca o snapshot travado do último dia do mês
-      // O snapshot_date é YYYY-MM-DD, o key é MM/YY
-      const [mm, yy] = key.split("/");
-      const fullYear = `20${yy}`;
-      const snapshotForMonth = snapshots
-        .filter(s => s.snapshot_date.startsWith(`${fullYear}-${mm}`))
-        .sort((a, b) => b.snapshot_date.localeCompare(a.snapshot_date))[0];
+      for (const [assetId, events] of eventsByAsset) {
+        const asset = assetById.get(assetId);
+        if (!asset) continue;
+        const assetClass = asset.asset_class as AssetClass;
+        let qty = 0;
+        let invested = 0;
+        let currency = (asset.currency ?? "BRL") as CurrencyCode;
+        for (const event of events) {
+          if (event.at > month.cutoff) break;
+          if (event.adjustment) {
+            if (qty > 0) {
+              invested = Number(event.adjustment.average_price) * qty;
+              currency = event.adjustment.currency as CurrencyCode;
+            }
+            continue;
+          }
+          const tx = event.tx;
+          const txQty = Number(tx.quantity);
+          const txPrice = Number(tx.unit_price);
+          const fees = Number(tx.fees ?? 0);
+          currency = tx.currency as CurrencyCode;
+          if (tx.tx_type === "buy") {
+            qty += txQty;
+            invested += txQty * txPrice + fees;
+          } else if (tx.tx_type === "sell" && qty > 0) {
+            const soldQty = Math.min(txQty, qty);
+            const averageCost = invested / qty;
+            invested = Math.max(0, invested - averageCost * soldQty);
+            qty -= soldQty;
+          } else if (tx.tx_type === "transfer") {
+            const feeQty = Number(tx.metadata?.fee_quantity ?? 0);
+            qty = Math.max(0, qty - feeQty);
+          }
+        }
+        if (qty <= 0.0000001) continue;
 
-      if (snapshotForMonth) {
-        // Usa o PnL real travado do snapshot do último dia do mês
-        ganho = Number(snapshotForMonth.pnl);
-        // Sobrescreve aplicado com o investido real do snapshot
-        out.push({ date: key, aplicado: Number(snapshotForMonth.total_invested), ganho });
-        continue;
-      } else {
-        // Sem snapshot ainda: usa estimativa proporcional
-        ganho = finalCumInvested > 0 && aplicado > 0
-          ? currentPnL * (aplicado / finalCumInvested)
-          : 0;
+        const classTotal = classTotals.get(assetClass) ?? { invested: 0, value: 0, complete: true };
+        const historicalRate = fxAt(currency, month.date);
+        const rate = historicalRate ?? toBRL(1, currency);
+        classTotal.invested += invested * rate;
+        const price = priceAt(assetId, month.date);
+        if (price != null) classTotal.value += qty * price * rate;
+        else if (assetClass === "fixed_income" || assetClass === "cash") classTotal.value += invested * rate;
+        else classTotal.complete = false;
+        classTotals.set(assetClass, classTotal);
       }
     }
 
-    out.push({ date: key, aplicado, ganho });
+    for (const [assetClass, total] of classTotals) {
+      const patrimonio = total.complete ? total.value : null;
+      points.push({
+        date: month.key,
+        assetClass,
+        aplicado: total.invested,
+        patrimonio,
+        ganho: patrimonio == null ? null : patrimonio - total.invested,
+        complete: total.complete,
+      });
+    }
+
+    const totals = Array.from(classTotals.values());
+    const applied = totals.reduce((sum, total) => sum + total.invested, 0);
+    const snapshot = snapshots
+      .filter((row) => row.snapshot_date.startsWith(`${month.date.slice(0, 7)}`))
+      .sort((a, b) => b.snapshot_date.localeCompare(a.snapshot_date))[0];
+    const allComplete = totals.every((total) => total.complete);
+    const value = month.key === currentMonthKey
+      ? currentGroups.reduce((sum, group) => sum + group.totalValueBRL, 0)
+      : snapshot ? Number(snapshot.total_value)
+        : allComplete ? totals.reduce((sum, total) => sum + total.value, 0) : null;
+    points.push({
+      date: month.key,
+      assetClass: "all",
+      aplicado: applied,
+      patrimonio: value,
+      ganho: value == null ? null : value - applied,
+      complete: value != null,
+    });
   }
 
-  return out;
+  return points;
 }
 
 // ---------- createTransaction ----------

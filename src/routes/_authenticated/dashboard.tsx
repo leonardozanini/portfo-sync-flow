@@ -26,7 +26,7 @@ import {
   Layers, ListOrdered, Trash2, Info, CircleAlert, SplitSquareHorizontal, Pencil, StickyNote, Loader2,
 } from "lucide-react";
 import {
-  ResponsiveContainer, ComposedChart, Bar, Area, XAxis, YAxis, Tooltip, CartesianGrid,
+  ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid,
   PieChart, Pie, Cell,
 } from "recharts";
 import { useDisplayCurrency } from "@/components/CurrencySwitcher";
@@ -835,7 +835,7 @@ function Dashboard() {
                     <LegendDot color="rgba(240,70,90,0.5)" label="Desvalorização de capital" />
                   </div>
                   <ResponsiveContainer width="100%" height="90%">
-                    <ComposedChart data={equityData} margin={{ top: 8, right: 4, left: 0, bottom: 0 }} barCategoryGap="18%">
+                    <BarChart data={equityData} margin={{ top: 8, right: 4, left: 0, bottom: 0 }} barCategoryGap="18%" barGap="-100%">
                       <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" vertical={false} />
                       <XAxis dataKey="date" fontSize={11} stroke="var(--color-muted-foreground)" axisLine={false} tickLine={false} />
                       <YAxis fontSize={11} stroke="var(--color-muted-foreground)" axisLine={false} tickLine={false}
@@ -843,9 +843,9 @@ function Dashboard() {
                         tickFormatter={(v) => formatMoney(Number(v), currency).replace(/[,.]00$/, "")} />
                       <Tooltip content={<CustomTooltip />} cursor={{ stroke: "var(--color-border)", strokeWidth: 1 }} />
                       <Bar dataKey="aplicado" name="Capital aportado" fill="#22B978" radius={[4, 4, 0, 0]} isAnimationActive={false} />
-                      <Area type="stepAfter" dataKey="ganhoRange" name="Valorização de capital" stroke="none" fill="#22B978" fillOpacity={0.48} connectNulls={false} isAnimationActive={false} />
-                      <Area type="stepAfter" dataKey="perdaRange" name="Desvalorização de capital" stroke="none" fill="#F0465A" fillOpacity={0.48} connectNulls={false} isAnimationActive={false} />
-                    </ComposedChart>
+                      <Bar dataKey="ganhoRange" name="Valorização de capital" fill="#22B978" fillOpacity={0.48} radius={[4, 4, 0, 0]} isAnimationActive={false} />
+                      <Bar dataKey="perdaRange" name="Desvalorização de capital" fill="#F0465A" fillOpacity={0.48} radius={[4, 4, 0, 0]} isAnimationActive={false} />
+                    </BarChart>
                   </ResponsiveContainer>
                 </>
               );

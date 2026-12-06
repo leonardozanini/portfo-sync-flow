@@ -743,11 +743,17 @@ function Dashboard() {
                           <span className="shrink-0 font-medium tabular-nums">{formatMoney(convert(asset.balanceBRL, currency), currency)}</span>
                         </div>
                       ))}
-                      {item.remainingValueBRL > 0 && (
-                        <div className="flex items-center justify-between gap-2 border-t border-border/40 pt-1.5 text-xs">
-                          <span className="text-muted-foreground">Demais posições</span>
+                      {item.remainingValueBRL > 0 && item.remainingPositions.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => scrollToAssetClass(item.remainingPositions[0].assetClass)}
+                          className="flex w-full cursor-pointer items-center justify-between gap-2 border-t border-border/40 pt-1.5 text-left text-xs hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                          aria-label={`Ver demais posições de ${ASSET_CLASS_LABEL[item.remainingPositions[0].assetClass]}`}
+                          title="Ir para os ativos desta classe"
+                        >
+                          <span className="inline-flex items-center gap-1 text-primary underline-offset-2 hover:underline">Demais posições<ArrowDownRight className="h-3 w-3" /></span>
                           <span className="shrink-0 font-medium tabular-nums">{formatMoney(convert(item.remainingValueBRL, currency), currency)}</span>
-                        </div>
+                        </button>
                       )}
                     </div>
                   )}

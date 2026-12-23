@@ -20,6 +20,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { getFxRates } from "@/lib/portfolio.functions";
 import { setLiveFxRates } from "@/lib/currency";
 import { ExternalLinksSidebar } from "./ExternalLinksSidebar";
+import { supabase } from "@/integrations/supabase/client";
 
 const nav = [
   { to: "/dashboard", label: "Visão geral", shortLabel: "Resumo", icon: LayoutDashboard },
@@ -149,6 +150,16 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { user, isAdmin, isPremium, signOut } = useAuth();
   const router = useRouter();
   const initials = (user?.email ?? "?").slice(0, 2).toUpperCase();
+  const { data: accountProfile } = useQuery({
+    queryKey: ["account-profile", user?.id],
+    enabled: !!user?.id,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("profiles").select("display_name, portfolio_name, avatar_url").eq("id", user!.id).maybeSingle();
+      if (error) throw error;
+      return data;
+    },
+    staleTime: 60_000,
+  });
   const [mobileOpen, setMobileOpen] = useState(false);
   const [sidebarHover, setSidebarHover] = useState(false);
 
@@ -224,11 +235,12 @@ export function AppShell({ children }: { children: ReactNode }) {
             {/* Avatar + menu */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="sm" className="folio-gradient h-9 w-9 rounded-full p-0 border-0 text-white font-semibold">{initials}</Button>
+                <Button variant="outline" size="sm" className="folio-gradient h-9 w-9 overflow-hidden rounded-full p-0 border-0 text-white font-semibold">{accountProfile?.avatar_url ? <img src={accountProfile.avatar_url} alt="" className="h-full w-full object-cover" /> : (accountProfile?.display_name || initials).slice(0, 2).toUpperCase()}</Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 <DropdownMenuLabel className="font-normal">
-                  <div className="text-sm">{user?.email}</div>
+                  <div className="text-sm">{accountProfile?.display_name || user?.email}</div>
+                  {accountProfile?.portfolio_name && <div className="text-xs text-muted-foreground">{accountProfile.portfolio_name}</div>}
                   <div className="text-xs text-muted-foreground">
                     {isAdmin ? "Admin" : isPremium ? "Premium" : "Gratuito"}
                   </div>

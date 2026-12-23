@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -9,9 +9,10 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import {
-  Check, Loader2, Globe, Landmark, Plus, Pencil, Trash2, Wallet, X,
+  Check, Loader2, Globe, Landmark, Plus, Pencil, Trash2, Wallet, X, UserRound, Camera,
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
+import { supabase } from "@/integrations/supabase/client";
 import { useDisplayCurrency } from "@/components/CurrencySwitcher";
 import { CURRENCIES, type Currency } from "@/lib/currency";
 import { listBrokers, createBroker, updateBroker, deleteBroker } from "@/lib/portfolio.functions";
@@ -67,6 +68,8 @@ function SettingsPage() {
           <div><span className="text-muted-foreground">Papéis: </span>{roles.join(", ") || "free"}</div>
         </CardContent>
       </Card>
+
+      <ProfileCard />
 
       {/* Moeda padrão */}
       <Card>
@@ -125,6 +128,107 @@ function SettingsPage() {
 
       <BrokersCard />
     </div>
+  );
+}
+
+function ProfileCard() {
+  const { user } = useAuth();
+  const qc = useQueryClient();
+  const { data: profile, isLoading } = useQuery({
+    queryKey: ["account-profile", user?.id],
+    enabled: !!user?.id,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("profiles").select("display_name, portfolio_name, avatar_url").eq("id", user!.id).maybeSingle();
+      if (error) throw error;
+      return data;
+    },
+  });
+  const [displayName, setDisplayName] = useState("");
+  const [portfolioName, setPortfolioName] = useState("");
+  const [avatarFile, setAvatarFile] = useState<File | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (profile) {
+      setDisplayName(profile.display_name ?? "");
+      setPortfolioName(profile.portfolio_name ?? "");
+    }
+  }, [profile]);
+
+  const saveProfile = async () => {
+    if (!user) return;
+    setSaving(true);
+    try {
+      let avatarUrl = profile?.avatar_url ?? null;
+      if (avatarFile) {
+        const extension = avatarFile.type === "image/png" ? "png" : avatarFile.type === "image/webp" ? "webp" : "jpg";
+        const path = user.id + "/" + crypto.randomUUID() + "." + extension;
+        const { error: uploadError } = await supabase.storage.from("avatars").upload(path, avatarFile, { contentType: avatarFile.type, cacheControl: "3600" });
+        if (uploadError) throw uploadError;
+        avatarUrl = supabase.storage.from("avatars").getPublicUrl(path).data.publicUrl;
+      }
+      const { error } = await supabase.from("profiles").upsert({
+        id: user.id,
+        display_name: displayName.trim() || null,
+        portfolio_name: portfolioName.trim() || null,
+        avatar_url: avatarUrl,
+      });
+      if (error) throw error;
+      setAvatarFile(null);
+      await qc.invalidateQueries({ queryKey: ["account-profile", user.id] });
+      toast.success("Perfil atualizado.");
+    } catch (error: any) {
+      toast.error(error.message ?? "Não foi possível salvar o perfil.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const avatarPreview = avatarFile ? URL.createObjectURL(avatarFile) : profile?.avatar_url ?? "";
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2"><UserRound className="h-4 w-4 text-primary" /> Perfil da carteira</CardTitle>
+        <CardDescription>Personalize como sua conta e sua carteira aparecem no Folio.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {isLoading ? <p className="text-sm text-muted-foreground">Carregando perfil…</p> : (
+          <>
+            <div className="flex items-center gap-4">
+              <div className="grid h-16 w-16 shrink-0 place-items-center overflow-hidden rounded-full bg-primary/10 text-lg font-semibold text-primary">
+                {avatarPreview ? <img src={avatarPreview} alt="Foto do perfil" className="h-full w-full object-cover" /> : (displayName || user?.email || "F").slice(0, 1).toUpperCase()}
+              </div>
+              <div className="space-y-2">
+                <label className="inline-flex cursor-pointer items-center rounded-md border px-3 py-2 text-sm hover:bg-muted">
+                  <Camera className="mr-2 h-4 w-4" /> Escolher foto
+                  <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (!file) return;
+                    if (file.size > 2 * 1024 * 1024) { toast.error("A foto precisa ter até 2 MB."); event.currentTarget.value = ""; return; }
+                    setAvatarFile(file);
+                  }} />
+                </label>
+                <p className="text-xs text-muted-foreground">PNG, JPG ou WebP, até 2 MB.</p>
+              </div>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium">Nome de exibição</label>
+                <Input value={displayName} onChange={(e) => setDisplayName(e.target.value)} maxLength={80} placeholder="Como quer aparecer no Folio" />
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium">Nome da carteira</label>
+                <Input value={portfolioName} onChange={(e) => setPortfolioName(e.target.value)} maxLength={80} placeholder="Ex.: Minha carteira de longo prazo" />
+              </div>
+            </div>
+            <Button size="sm" onClick={saveProfile} disabled={saving}>
+              {saving ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Salvando…</> : "Salvar perfil"}
+            </Button>
+          </>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 

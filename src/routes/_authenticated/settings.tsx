@@ -146,6 +146,7 @@ function ProfileCard() {
   const [displayName, setDisplayName] = useState("");
   const [portfolioName, setPortfolioName] = useState("");
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
+  const [avatarPreview, setAvatarPreview] = useState("");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -154,6 +155,16 @@ function ProfileCard() {
       setPortfolioName(profile.portfolio_name ?? "");
     }
   }, [profile]);
+
+  useEffect(() => {
+    if (!avatarFile) {
+      setAvatarPreview(profile?.avatar_url ?? "");
+      return;
+    }
+    const previewUrl = URL.createObjectURL(avatarFile);
+    setAvatarPreview(previewUrl);
+    return () => URL.revokeObjectURL(previewUrl);
+  }, [avatarFile, profile?.avatar_url]);
 
   const saveProfile = async () => {
     if (!user) return;
@@ -183,8 +194,6 @@ function ProfileCard() {
       setSaving(false);
     }
   };
-
-  const avatarPreview = avatarFile ? URL.createObjectURL(avatarFile) : profile?.avatar_url ?? "";
 
   return (
     <Card>

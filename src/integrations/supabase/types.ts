@@ -212,24 +212,30 @@ export type Database = {
       }
       profiles: {
         Row: {
+          avatar_url: string | null
           base_currency: Database["public"]["Enums"]["currency_code"]
           created_at: string
           display_name: string | null
           id: string
+          portfolio_name: string | null
           updated_at: string
         }
         Insert: {
+          avatar_url?: string | null
           base_currency?: Database["public"]["Enums"]["currency_code"]
           created_at?: string
           display_name?: string | null
           id: string
+          portfolio_name?: string | null
           updated_at?: string
         }
         Update: {
+          avatar_url?: string | null
           base_currency?: Database["public"]["Enums"]["currency_code"]
           created_at?: string
           display_name?: string | null
           id?: string
+          portfolio_name?: string | null
           updated_at?: string
         }
         Relationships: []
